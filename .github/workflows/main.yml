@@ -3,7 +3,11 @@ name: Build APK
 on:
   workflow_dispatch:
   push:
-    branches: [ "main" ]
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -13,35 +17,87 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract project zip
+      - name: Extract project ZIP
+        shell: bash
         run: |
-          mkdir -p project_src
-          unzip -q -o "JENAZE_FINAL - Copy.zip" -d project_src || true
+          set -euo pipefail
 
-      - name: Set up JDK 17
+          ZIP_FILE="JENAZE_FINAL - Copy.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: Project ZIP not found."
+            exit 1
+          fi
+
+          rm -rf project_src
+          mkdir -p project_src
+          unzip -t "$ZIP_FILE"
+          unzip -q "$ZIP_FILE" -d project_src
+
+      - name: Set up JDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Build Android APK
+      - name: Locate Gradle project
+        shell: bash
         run: |
-          GRADLEW_PATH=$(find project_src -name gradlew | head -n 1)
+          set -euo pipefail
+
+          GRADLEW_PATH=$(find project_src -type f -name gradlew | head -n 1)
+
           if [ -z "$GRADLEW_PATH" ]; then
-            echo "فایل gradlew داخل زیپ پیدا نشد!"
+            echo "ERROR: gradlew not found."
             exit 1
           fi
-          PROJECT_DIR=$(dirname "$GRADLEW_PATH")
-          cd "$PROJECT_DIR"
-          echo "android.useAndroidX=true" >> gradle.properties
-          echo "android.enableJetifier=true" >> gradle.properties
-          chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
 
-      - name: Upload APK artifact
-        if: always()
+          PROJECT_DIR=$(dirname "$GRADLEW_PATH")
+
+          if [ ! -f "$PROJECT_DIR/gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "ERROR: gradle-wrapper.jar is missing."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Build Android APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$PROJECT_DIR"
+
+          touch gradle.properties
+          grep -q "^android.useAndroidX=" gradle.properties || echo "android.useAndroidX=true" >> gradle.properties
+          grep -q "^android.enableJetifier=" gradle.properties || echo "android.enableJetifier=true" >> gradle.properties
+
+          chmod +x gradlew
+
+          ./gradlew --version
+
+          ./gradlew clean assembleDebug \
+            --no-daemon \
+            --stacktrace
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK=$(find "$PROJECT_DIR" -type f \
+            -path "*/build/outputs/apk/*/*.apk" | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK was not generated."
+            exit 1
+          fi
+
+          echo "APK generated successfully: $APK"
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: jenaze-apk
-          path: "**/*.apk"
-          if-no-files-found: ignore
+          path: project_src/**/build/outputs/apk/**/*.apk
+          if-no-files-found: error
