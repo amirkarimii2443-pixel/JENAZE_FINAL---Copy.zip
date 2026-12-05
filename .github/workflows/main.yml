@@ -31,7 +31,7 @@ jobs:
 
           rm -rf project_src
           mkdir -p project_src
-          unzip -t "$ZIP_FILE"
+          unzip -t "$ZIP_FILE" >/dev/null
           unzip -q "$ZIP_FILE" -d project_src
 
       - name: Set up JDK
@@ -73,12 +73,19 @@ jobs:
           grep -q "^android.enableJetifier=" gradle.properties || echo "android.enableJetifier=true" >> gradle.properties
 
           chmod +x gradlew
-
           ./gradlew --version
 
-          ./gradlew clean assembleDebug \
-            --no-daemon \
-            --stacktrace
+          set +e
+          ./gradlew clean assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle_build.log"
+          EXIT_CODE=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "================ KEY ERROR LINES ================"
+            grep -E "Duplicate class|AAPT:|error:|What went wrong:|Execution failed for task" "$RUNNER_TEMP/gradle_build.log" | head -n 40 || true
+            echo "================================================"
+            exit "$EXIT_CODE"
+          fi
 
       - name: Verify APK
         shell: bash
