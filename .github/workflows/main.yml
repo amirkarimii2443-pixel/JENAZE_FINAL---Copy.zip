@@ -17,6 +17,7 @@ jobs:
           java-version: "17"
       - name: Build APK
         run: |
+          set -euo pipefail
           rm -rf src_tmp && mkdir -p src_tmp
           unzip -q "JENAZE_FINAL - Copy.zip" -d src_tmp
           GW=$(find src_tmp -name gradlew | head -n 1)
@@ -26,11 +27,50 @@ jobs:
           echo "android.useAndroidX=true" >> gradle.properties
           echo "android.enableJetifier=true" >> gradle.properties
           echo "android.suppressUnsupportedCompileSdk=35" >> gradle.properties
-          ./gradlew clean assembleDebug --no-daemon --stacktrace
+
+          cat <<'EOF' > fix-kotlin.gradle
+          allprojects {
+              configurations.all {
+                  resolutionStrategy {
+                      force 'org.jetbrains.kotlin:kotlin-stdlib:1.8.22'
+                      force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
+                      force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
+                  }
+              }
+          }
+          EOF
+
+          set +e
+          ./gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon > build.log 2>&1
+          CODE=$?
+          set -e
+
+          if [ "$CODE" -ne 0 ] && grep -q "failed to load include path /usr/local/lib/android/sdk/platforms/android-35/android.jar" build.log; then
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+            rm -rf /usr/local/lib/android/sdk/platforms/android-35
+            sdkmanager --install "platforms;android-35" "platforms;android-34"
+            set +e
+            ./gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon > build.log 2>&1
+            CODE=$?
+            set -e
+          fi
+
+          if [ "$CODE" -ne 0 ] && grep -q "failed to load include path /usr/local/lib/android/sdk/platforms/android-35/android.jar" build.log; then
+            sed -i 's/compileSdk[[:space:]]*=[[:space:]]*35/compileSdk = 34/g; s/compileSdk[[:space:]]*35/compileSdk 34/g; s/compileSdkVersion[[:space:]]*35/compileSdkVersion 34/g' app/build.gradle app/build.gradle.kts 2>/dev/null || true
+            set +e
+            ./gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon > build.log 2>&1
+            CODE=$?
+            set -e
+          fi
+
+          if [ "$CODE" -ne 0 ]; then
+            cat build.log
+            exit "$CODE"
+          fi
+
       - name: Upload APK
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: jenaze-apk
           path: src_tmp/**/build/outputs/apk/**/*.apk
-          if-no-files-found: ignore
