@@ -40,13 +40,6 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK platforms & build-tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
-
       - name: Locate Gradle project
         shell: bash
         run: |
@@ -68,7 +61,7 @@ jobs:
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Fix Kotlin stdlib conflict & Gradle permissions
+      - name: Build Android APK
         shell: bash
         run: |
           set -euo pipefail
@@ -83,34 +76,36 @@ jobs:
           grep -q "^android.enableJetifier=" gradle.properties || echo "android.enableJetifier=true" >> gradle.properties
           grep -q "^android.suppressUnsupportedCompileSdk=" gradle.properties || echo "android.suppressUnsupportedCompileSdk=35" >> gradle.properties
 
-          APP_GRADLE="app/build.gradle"
-          if [ -f "$APP_GRADLE" ]; then
-            if ! grep -q "kotlin-stdlib-jdk7" "$APP_GRADLE" && ! grep -q "force 'org.jetbrains.kotlin:kotlin-stdlib" "$APP_GRADLE"; then
-              cat <<'EOF' >> "$APP_GRADLE"
-
-configurations.all {
-    resolutionStrategy {
-        force 'org.jetbrains.kotlin:kotlin-stdlib:1.8.22'
-        force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
-        force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
+          INIT_SCRIPT="$RUNNER_TEMP/fix-kotlin.gradle"
+          cat <<'EOF' > "$INIT_SCRIPT"
+allprojects {
+    configurations.all {
+        resolutionStrategy {
+            force 'org.jetbrains.kotlin:kotlin-stdlib:1.8.22'
+            force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
+            force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
+        }
     }
 }
 EOF
-            fi
-          fi
 
-      - name: Build Android APK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cd "$PROJECT_DIR"
           ./gradlew --version
 
           set +e
-          ./gradlew clean assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle_build.log"
+          ./gradlew clean assembleDebug --init-script "$INIT_SCRIPT" --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle_build.log"
           EXIT_CODE=${PIPESTATUS[0]}
           set -e
+
+          if [ "$EXIT_CODE" -ne 0 ] && grep -q "failed to load include path /usr/local/lib/android/sdk/platforms/android-35/android.jar" "$RUNNER_TEMP/gradle_build.log"; then
+            echo "Repairing android-35 platform jar on runner..."
+            yes | sdkmanager --licenses >/dev/null 2>&1 || true
+            rm -rf /usr/local/lib/android/sdk/platforms/android-35
+            sdkmanager --install "platforms;android-35"
+            set +e
+            ./gradlew clean assembleDebug --init-script "$INIT_SCRIPT" --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle_build.log"
+            EXIT_CODE=${PIPESTATUS[0]}
+            set -e
+          fi
 
           if [ "$EXIT_CODE" -ne 0 ]; then
             echo "================ KEY ERROR LINES ================"
