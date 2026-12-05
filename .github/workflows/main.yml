@@ -40,6 +40,13 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Setup Android SDK platforms & build-tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0"
+
       - name: Locate Gradle project
         shell: bash
         run: |
@@ -61,18 +68,43 @@ jobs:
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Build Android APK
+      - name: Fix Kotlin stdlib conflict & Gradle permissions
         shell: bash
         run: |
           set -euo pipefail
 
           cd "$PROJECT_DIR"
 
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+
           touch gradle.properties
           grep -q "^android.useAndroidX=" gradle.properties || echo "android.useAndroidX=true" >> gradle.properties
           grep -q "^android.enableJetifier=" gradle.properties || echo "android.enableJetifier=true" >> gradle.properties
+          grep -q "^android.suppressUnsupportedCompileSdk=" gradle.properties || echo "android.suppressUnsupportedCompileSdk=35" >> gradle.properties
 
-          chmod +x gradlew
+          APP_GRADLE="app/build.gradle"
+          if [ -f "$APP_GRADLE" ]; then
+            if ! grep -q "kotlin-stdlib-jdk7" "$APP_GRADLE" && ! grep -q "force 'org.jetbrains.kotlin:kotlin-stdlib" "$APP_GRADLE"; then
+              cat <<'EOF' >> "$APP_GRADLE"
+
+configurations.all {
+    resolutionStrategy {
+        force 'org.jetbrains.kotlin:kotlin-stdlib:1.8.22'
+        force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
+        force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
+    }
+}
+EOF
+            fi
+          fi
+
+      - name: Build Android APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$PROJECT_DIR"
           ./gradlew --version
 
           set +e
@@ -82,7 +114,7 @@ jobs:
 
           if [ "$EXIT_CODE" -ne 0 ]; then
             echo "================ KEY ERROR LINES ================"
-            grep -E "Duplicate class|AAPT:|error:|What went wrong:|Execution failed for task" "$RUNNER_TEMP/gradle_build.log" | head -n 40 || true
+            grep -E "Duplicate class|AAPT:|aapt2|error:|What went wrong:|Execution failed for task" "$RUNNER_TEMP/gradle_build.log" | head -n 40 || true
             echo "================================================"
             exit "$EXIT_CODE"
           fi
