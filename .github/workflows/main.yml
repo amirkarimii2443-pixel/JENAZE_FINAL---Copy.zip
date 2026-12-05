@@ -33,6 +33,8 @@ jobs:
           fi
           PROJECT_DIR=$(dirname "$GRADLEW_PATH")
           cd "$PROJECT_DIR"
+          echo "android.useAndroidX=true" >> gradle.properties
+          echo "android.enableJetifier=true" >> gradle.properties
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
 
