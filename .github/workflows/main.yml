@@ -17,7 +17,7 @@ jobs:
           java-version: "17"
       - name: Build APK
         run: |
-          set -euo pipefail
+          set -e
           rm -rf src_tmp && mkdir -p src_tmp
           unzip -q "JENAZE_FINAL - Copy.zip" -d src_tmp
           GW=$(find src_tmp -name gradlew | head -n 1)
@@ -40,33 +40,16 @@ jobs:
           }
           EOF
 
-          set +e
-          ./gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon > build.log 2>&1
-          CODE=$?
-          set -e
+          # پیدا کردن مسیر SDK و پلتفرم‌های موجود
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using SDK at: $SDK_DIR"
 
-          if [ "$CODE" -ne 0 ] && grep -q "failed to load include path /usr/local/lib/android/sdk/platforms/android-35/android.jar" build.log; then
-            yes | sdkmanager --licenses >/dev/null 2>&1 || true
-            rm -rf /usr/local/lib/android/sdk/platforms/android-35
-            sdkmanager --install "platforms;android-35" "platforms;android-34"
-            set +e
-            ./gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon > build.log 2>&1
-            CODE=$?
-            set -e
-          fi
-
-          if [ "$CODE" -ne 0 ] && grep -q "failed to load include path /usr/local/lib/android/sdk/platforms/android-35/android.jar" build.log; then
+          # اگر android-35 خراب است و android-34 موجود است، compileSdk را به 34 تغییر می‌دهیم
+          if [ -d "$SDK_DIR/platforms/android-34" ]; then
             sed -i 's/compileSdk[[:space:]]*=[[:space:]]*35/compileSdk = 34/g; s/compileSdk[[:space:]]*35/compileSdk 34/g; s/compileSdkVersion[[:space:]]*35/compileSdkVersion 34/g' app/build.gradle app/build.gradle.kts 2>/dev/null || true
-            set +e
-            ./gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon > build.log 2>&1
-            CODE=$?
-            set -e
           fi
 
-          if [ "$CODE" -ne 0 ]; then
-            cat build.log
-            exit "$CODE"
-          fi
+          ./gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon
 
       - name: Upload APK
         if: success()
