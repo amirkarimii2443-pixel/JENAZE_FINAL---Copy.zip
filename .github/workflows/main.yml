@@ -24,11 +24,9 @@ jobs:
 
       - name: Build Android APK
         run: |
-          if [ -f "project_src/gradlew" ]; then
-            cd project_src
-          else
-            cd "$(dirname "$(find project_src -maxdepth 3 -name gradlew | head -n 1)")"
-          fi
+          GRADLEW_PATH=$(find project_src -name gradlew | head -n 1)
+          PROJECT_DIR=$(dirname "$GRADLEW_PATH")
+          cd "$PROJECT_DIR"
           chmod +x gradlew
           ./gradlew assembleDebug
 
