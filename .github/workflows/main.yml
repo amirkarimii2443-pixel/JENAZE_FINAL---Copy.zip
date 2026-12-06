@@ -33,12 +33,25 @@ jobs:
           echo "android.useAndroidX=true" >> gradle.properties
           echo "android.enableJetifier=true" >> gradle.properties
 
+          cat <<'EOF' > fix-kotlin.gradle
+          allprojects {
+              configurations.all {
+                  resolutionStrategy {
+                      force 'org.jetbrains.kotlin:kotlin-stdlib:1.8.22'
+                      force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
+                      force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
+                      force 'org.jetbrains.kotlin:kotlin-stdlib-common:1.8.22'
+                  }
+              }
+          }
+          EOF
+
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ -d "$SDK_DIR/platforms/android-34" ]; then
             find . -maxdepth 3 \( -name "build.gradle" -o -name "build.gradle.kts" \) -exec sed -i 's/35/34/g' {} +
           fi
 
-          ./gradlew clean assembleDebug --no-daemon
+          ./gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon
 
       - name: Upload APK
         if: success()
