@@ -18,9 +18,14 @@ jobs:
       - name: Build APK
         run: |
           set -e
-          rm -rf src_tmp && mkdir -p src_tmp
-          unzip -q "JENAZE_FINAL - Copy.zip" -d src_tmp
-          GW=$(find src_tmp -name gradlew | head -n 1)
+          ROOT_DIR="$PWD"
+          rm -rf "$ROOT_DIR/src_tmp" && mkdir -p "$ROOT_DIR/src_tmp"
+          unzip -q "JENAZE_FINAL - Copy.zip" -d "$ROOT_DIR/src_tmp"
+
+          find "$ROOT_DIR/src_tmp" -name "EspView.java" -exec sed -i 's/private void draw(/public void draw(/g' {} +
+          find "$ROOT_DIR/src_tmp" -name "MenuService.java" -exec sed -i 's/dialog = menu = orb = esp = null;/dialog = null;\n        menu = null;\n        orb = null;\n        esp = null;/g' {} +
+
+          GW=$(find "$ROOT_DIR/src_tmp" -name gradlew | head -n 1)
           DIR=$(dirname "$GW")
           cd "$DIR"
           sed -i 's/\r$//' gradlew && chmod +x gradlew
@@ -31,8 +36,6 @@ jobs:
           if [ -d "$SDK_DIR/platforms/android-34" ]; then
             find . -maxdepth 3 \( -name "build.gradle" -o -name "build.gradle.kts" \) -exec sed -i 's/35/34/g' {} +
           fi
-
-          find "$PWD/src_tmp" -name "EspView.java" -exec sed -i 's/private[[:space:]]*void[[:space:]]*draw[[:space:]]*(/public void draw(/g' {} + 2>/dev/null || true
 
           ./gradlew clean assembleDebug --no-daemon
 
