@@ -66,19 +66,26 @@ jobs:
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
 
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKMANAGER" ] || { echo "::error::sdkmanager not found at $SDKMANAGER"; exit 1; }
+
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
+
+          AAPT2="$SDK_DIR/build-tools/35.0.0/aapt2"
+          [ -x "$AAPT2" ] || { echo "::error::aapt2 not found at $AAPT2"; exit 1; }
+          chmod +x "$AAPT2"
+
           touch gradle.properties
-          sed -i '/^android\.useAndroidX=/d;/^android\.enableJetifier=/d;/^org\.gradle\.jvmargs=/d;/^android\.suppressUnsupportedCompileSdk=/d' gradle.properties
+          sed -i '/^android\.useAndroidX=/d;/^android\.enableJetifier=/d;/^org\.gradle\.jvmargs=/d;/^android\.suppressUnsupportedCompileSdk=/d;/^android\.aapt2FromMavenOverride=/d' gradle.properties
           printf '%s\n' \
             'android.useAndroidX=true' \
             'android.enableJetifier=true' \
             'org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8' \
             'org.gradle.parallel=true' \
-            'android.suppressUnsupportedCompileSdk=35' >> gradle.properties
-
-          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          if [ ! -d "$SDK_DIR/platforms/android-35" ] && [ -d "$SDK_DIR/platforms/android-34" ]; then
-            find . -maxdepth 3 \( -name build.gradle -o -name build.gradle.kts \) -exec sed -i -E 's/(compileSdk(Version)?[[:space:]]*=?[[:space:]]*)3[0-9]/\134/; s/(targetSdk(Version)?[[:space:]]*=?[[:space:]]*)3[0-9]/\134/' {} +
-          fi
+            'android.suppressUnsupportedCompileSdk=35' \
+            "android.aapt2FromMavenOverride=$AAPT2" >> gradle.properties
 
           cat > fix-kotlin.gradle <<'EOF'
           allprojects {
@@ -97,7 +104,18 @@ jobs:
           }
           EOF
 
-          ./gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon --stacktrace
+          set +e
+          sh gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon --continue 2>&1 | tee build.log
+          BUILD_CODE=${PIPESTATUS[0]}
+          set -e
+
+          echo "########## EXTRACTED ERRORS ##########"
+          sed -n '/^FAILURE:/,/Get more help at/p' build.log | head -n 80 || true
+          echo "########## GREP ##########"
+          grep -nE "^e: |error:|Caused by:|Execution failed for task|Could not (find|resolve)|not found in SDK" build.log | head -n 60 || true
+          echo "########## END ##########"
+
+          exit "$BUILD_CODE"
 
       - name: Upload build reports on failure
         if: failure()
@@ -107,6 +125,7 @@ jobs:
           path: |
             src_tmp/**/build/reports/**
             src_tmp/**/build/outputs/logs/**
+            src_tmp/**/build.log
           retention-days: 7
           if-no-files-found: ignore
 
@@ -117,3 +136,16 @@ jobs:
           name: jenaze-apk
           path: src_tmp/**/build/outputs/apk/**/*.apk
           retention-days: 14
+
+# ─────────────────────────────────────────────
+# پلن ب — فقط اگر با همین فایل هم خطای
+# "entry offsets overlap" یا "failed to load include path" گرفتی،
+# این بلوک را قبل از خط «set +e» اضافه کن:
+#
+#          find . -maxdepth 3 \( -name build.gradle -o -name build.gradle.kts \) -exec sed -i -E \
+#            -e 's/(com\.android\.tools\.build:gradle:)[0-9]+\.[0-9]+(\.[0-9]+)?/\17.4.2/' \
+#            -e 's/(compileSdk(Version)?[[:space:]]*=?[[:space:]]*)[0-9]+/\133/' \
+#            -e 's/(targetSdk(Version)?[[:space:]]*=?[[:space:]]*)[0-9]+/\133/' {} +
+#
+# و در gradle.properties مقدار suppress را از 35 به 33 عوض کن.
+# ─────────────────────────────────────────────
