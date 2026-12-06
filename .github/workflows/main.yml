@@ -11,100 +11,65 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-
       - name: Build APK
         run: |
-          set -euo pipefail
-
+          set -e
           rm -rf src_tmp && mkdir -p src_tmp
           unzip -q "JENAZE_FINAL - Copy.zip" -d src_tmp
-
-          GW=$(find src_tmp -name gradlew -type f | head -n 1)
-          if [ -z "$GW" ]; then
-            echo "::error::gradlew not found inside zip"
-            exit 1
-          fi
+          GW=$(find src_tmp -name gradlew | head -n 1)
           DIR=$(dirname "$GW")
-          echo "Project dir: $DIR"
           cd "$DIR"
-
-          # gradlew executable
           sed -i 's/\r$//' gradlew && chmod +x gradlew
+          echo "android.useAndroidX=true" >> gradle.properties
+          echo "android.enableJetifier=true" >> gradle.properties
 
-          # gradle.properties
-          touch gradle.properties
-          grep -q '^android.useAndroidX' gradle.properties || echo "android.useAndroidX=true" >> gradle.properties
-          grep -q '^android.enableJetifier' gradle.properties || echo "android.enableJetifier=true" >> gradle.properties
-          grep -q '^org.gradle.jvmargs' gradle.properties || echo "org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" >> gradle.properties
+          if [ -f "build.gradle" ]; then
+            python3 -c '
+with open("build.gradle", "r", encoding="utf-8", errors="ignore") as f:
+    txt = f.read()
+r8_line = "        classpath '\''com.android.tools:r8:8.1.56'\''"
+if "com.android.tools:r8" not in txt:
+    if "dependencies {" in txt:
+        txt = txt.replace("dependencies {", "dependencies {\n" + r8_line, 1)
+    else:
+        txt = "buildscript {\n    repositories {\n        google()\n        mavenCentral()\n    }\n    dependencies {\n" + r8_line + "\n    }\n}\n" + txt
+with open("build.gradle", "w", encoding="utf-8") as f:
+    f.write(txt)
+'
+          fi
 
-          # init script for kotlin-stdlib alignment
-          cat <<'EOF' > fix-kotlin.gradle
-          allprojects {
-              configurations.all {
-                  resolutionStrategy {
-                      force 'org.jetbrains.kotlin:kotlin-stdlib:1.8.22'
-                      force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
-                      force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
-                  }
-              }
-          }
-          EOF
-
-          # If SDK 34 available, force compileSdk/targetSdk 35 -> 34
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ -d "$SDK_DIR/platforms/android-34" ]; then
-            find . -maxdepth 5 \( -name "build.gradle" -o -name "build.gradle.kts" \) -print0 \
-              | xargs -0 -r sed -i -E \
-                  -e 's/compileSdk(Version)?[[:space:]]*[=: ]+[[:space:]]*35/compileSdk\1 = 34/g' \
-                  -e 's/targetSdk(Version)?[[:space:]]*[=: ]+[[:space:]]*35/targetSdk\1 = 34/g'
+            find . -maxdepth 3 \( -name "build.gradle" -o -name "build.gradle.kts" \) -exec sed -i 's/35/34/g' {} +
           fi
 
-          # --- FIX: EspView.java draw() private -> public ---
-          # NOTE: now running from $DIR, so use "." not "src_tmp"
-          mapfile -t ESP_FILES < <(find . -type f -name "EspView.java")
-          if [ "${#ESP_FILES[@]}" -gt 0 ]; then
-            sed -i -E 's/private([[:space:]]+)void([[:space:]]+)draw[[:space:]]*\(/public void draw(/' "${ESP_FILES[@]}"
-            echo "Patched EspView.java: ${ESP_FILES[*]}"
-          else
-            echo "::warning::EspView.java not found"
-          fi
+          find src_tmp -name "EspView.java" -exec sed -i 's/private[[:space:]]*void[[:space:]]*draw[[:space:]]*(/public void draw(/g' {} +
 
-          # --- FIX: MenuService.java chained null assignment ---
-          mapfile -t MENU_FILES < <(find . -type f -name "MenuService.java")
-          if [ "${#MENU_FILES[@]}" -gt 0 ]; then
-            python3 - "${MENU_FILES[@]}" <<'PY'
-          import sys, re
-          pat = re.compile(r"^(\s*)([A-Za-z_][A-Za-z0-9_]*(?:\s*=\s*[A-Za-z_][A-Za-z0-9_]*)+)\s*=\s*null\s*;\s*$", re.MULTILINE)
-          for path in sys.argv[1:]:
-              with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                  text = f.read()
-              def repl(m):
-                  indent, chain = m.group(1), m.group(2)
-                  names = [x.strip() for x in chain.split("=")]
-                  return "\n".join(f"{indent}{n} = null;" for n in names)
-              new = pat.sub(repl, text)
-              if new != text:
-                  with open(path, "w", encoding="utf-8") as f:
-                      f.write(new)
-                  print(f"Patched: {path}")
-          PY
-          else
-            echo "::warning::MenuService.java not found"
-          fi
+          find src_tmp -name "MenuService.java" -exec python3 -c '
+import sys, re
+for path in sys.argv[1:]:
+    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        text = f.read()
+    pattern = re.compile(r"^(\s*)([A-Za-z0-9_]+(?:\s*=\s*[A-Za-z0-9_]+)+)\s*=\s*null\s*;\s*$", re.MULTILINE)
+    def repl(m):
+        indent = m.group(1)
+        names = [x.strip() for x in m.group(2).split("=")]
+        return "\n".join(f"{indent}{n} = null;" for n in names)
+    new_text = pattern.sub(repl, text)
+    if new_text != text:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(new_text)
+' {} +
 
-          ./gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon --stacktrace
+          ./gradlew clean assembleDebug --no-daemon
 
       - name: Upload APK
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: jenaze-apk
-          path: |
-            src_tmp/**/build/outputs/apk/**/*.apk
-            src_tmp/**/build/reports/**/*
-          if-no-files-found: warn
+          path: src_tmp/**/build/outputs/apk/**/*.apk
