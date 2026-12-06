@@ -27,43 +27,12 @@ jobs:
           echo "android.useAndroidX=true" >> gradle.properties
           echo "android.enableJetifier=true" >> gradle.properties
 
-          if [ -f "build.gradle" ]; then
-            python3 -c '
-with open("build.gradle", "r", encoding="utf-8", errors="ignore") as f:
-    txt = f.read()
-r8_line = "        classpath '\''com.android.tools:r8:8.1.56'\''"
-if "com.android.tools:r8" not in txt:
-    if "dependencies {" in txt:
-        txt = txt.replace("dependencies {", "dependencies {\n" + r8_line, 1)
-    else:
-        txt = "buildscript {\n    repositories {\n        google()\n        mavenCentral()\n    }\n    dependencies {\n" + r8_line + "\n    }\n}\n" + txt
-with open("build.gradle", "w", encoding="utf-8") as f:
-    f.write(txt)
-'
-          fi
-
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ -d "$SDK_DIR/platforms/android-34" ]; then
             find . -maxdepth 3 \( -name "build.gradle" -o -name "build.gradle.kts" \) -exec sed -i 's/35/34/g' {} +
           fi
 
-          find src_tmp -name "EspView.java" -exec sed -i 's/private[[:space:]]*void[[:space:]]*draw[[:space:]]*(/public void draw(/g' {} +
-
-          find src_tmp -name "MenuService.java" -exec python3 -c '
-import sys, re
-for path in sys.argv[1:]:
-    with open(path, "r", encoding="utf-8", errors="ignore") as f:
-        text = f.read()
-    pattern = re.compile(r"^(\s*)([A-Za-z0-9_]+(?:\s*=\s*[A-Za-z0-9_]+)+)\s*=\s*null\s*;\s*$", re.MULTILINE)
-    def repl(m):
-        indent = m.group(1)
-        names = [x.strip() for x in m.group(2).split("=")]
-        return "\n".join(f"{indent}{n} = null;" for n in names)
-    new_text = pattern.sub(repl, text)
-    if new_text != text:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(new_text)
-' {} +
+          find "$PWD/src_tmp" -name "EspView.java" -exec sed -i 's/private[[:space:]]*void[[:space:]]*draw[[:space:]]*(/public void draw(/g' {} + 2>/dev/null || true
 
           ./gradlew clean assembleDebug --no-daemon
 
