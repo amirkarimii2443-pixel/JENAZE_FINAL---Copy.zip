@@ -87,5 +87,6 @@ jobs:
         with:
           name: jenaze-outputs
           path: |
-            src_tmp/**/build/outputs/apk/**/*.apk
+            **/*.apk
+            **/*.so
             JENAZE_FIXED_SOURCE.zip
