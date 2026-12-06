@@ -24,13 +24,12 @@ jobs:
           unzip -q "JENAZE_FINAL - Copy.zip" -d "$ROOT_DIR/src_tmp"
 
           find "$ROOT_DIR/src_tmp" -name "EspView.java" -exec sed -i 's/private[[:space:]]*void[[:space:]]*draw[[:space:]]*(/public void draw(/g' {} +
-
           find "$ROOT_DIR/src_tmp" -name "MenuService.java" -exec sed -i -E 's/dialog = menu = orb = esp = null;/dialog = null; menu = null; orb = null; esp = null;/g' {} +
-
           find "$ROOT_DIR/src_tmp" -name "CMakeLists.txt" -exec sed -i -E 's/(cmake_minimum_required[[:space:]]*\([[:space:]]*VERSION[[:space:]]+)[0-9]+\.[0-9]+(\.[0-9]+)?/\13.18.1/g' {} +
 
-          for f in $(find "$ROOT_DIR/src_tmp" -path "*/cpp/*" \( -name "*.cpp" -o -name "*.c" \)); do
-            if grep -q "android_log_print" "$f" && ! grep -q "<android/log.h>" "$f"; then
+          find "$ROOT_DIR/src_tmp" -path "*/cpp/*" \( -name "*.cpp" -o -name "*.c" -o -name "*.h" \) -print0 | while IFS= read -r -d '' f; do
+            sed -i 's/\bandroid_log_print\b/__android_log_print/g' "$f"
+            if ! grep -q "<android/log.h>" "$f"; then
               sed -i '1i #include <android/log.h>' "$f"
             fi
           done
@@ -68,19 +67,25 @@ jobs:
             find . -maxdepth 3 \( -name "build.gradle" -o -name "build.gradle.kts" \) -exec sed -i 's/35/34/g' {} +
           fi
 
+          cd "$ROOT_DIR/src_tmp"
+          zip -rq "$ROOT_DIR/JENAZE_FIXED_SOURCE.zip" .
+          cd "$DIR"
+
           set +e
-          ./gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon > build.log 2>&1
+          ./gradlew clean assembleDebug --continue --init-script fix-kotlin.gradle --no-daemon > build.log 2>&1
           RC=$?
           set -e
           if [ $RC -ne 0 ]; then
-            echo "=== KEY ERRORS ==="
-            grep -E "ERROR:|error:|FAILURE:|What went wrong:|Execution failed for task" build.log | head -n 40
+            echo "=== ALL KEY ERRORS ==="
+            grep -E "ERROR:|error:|FAILURE:|What went wrong:|Execution failed for task|undefined reference" build.log | sort -u | head -n 80
             exit $RC
           fi
 
-      - name: Upload APK
-        if: success()
+      - name: Upload Artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: jenaze-apk
-          path: src_tmp/**/build/outputs/apk/**/*.apk
+          name: jenaze-outputs
+          path: |
+            src_tmp/**/build/outputs/apk/**/*.apk
+            JENAZE_FIXED_SOURCE.zip
