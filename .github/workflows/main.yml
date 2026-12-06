@@ -18,6 +18,7 @@ jobs:
       - name: Build APK
         run: |
           set -e
+          rm -rf ~/.gradle/caches/transforms-3
           ROOT_DIR="$PWD"
           rm -rf "$ROOT_DIR/src_tmp" && mkdir -p "$ROOT_DIR/src_tmp"
           unzip -q "JENAZE_FINAL - Copy.zip" -d "$ROOT_DIR/src_tmp"
@@ -38,6 +39,10 @@ jobs:
           allprojects {
               configurations.all {
                   resolutionStrategy {
+                      force 'androidx.appcompat:appcompat:1.6.1'
+                      force 'androidx.appcompat:appcompat-resources:1.6.1'
+                      force 'androidx.core:core:1.10.1'
+                      force 'androidx.core:core-ktx:1.10.1'
                       force 'org.jetbrains.kotlin:kotlin-stdlib:1.8.22'
                       force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
                       force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
