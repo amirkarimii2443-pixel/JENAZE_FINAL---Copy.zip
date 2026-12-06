@@ -24,34 +24,27 @@ jobs:
           unzip -q "JENAZE_FINAL - Copy.zip" -d "$ROOT_DIR/src_tmp"
 
           find "$ROOT_DIR/src_tmp" -name "EspView.java" -exec sed -i 's/private[[:space:]]*void[[:space:]]*draw[[:space:]]*(/public void draw(/g' {} +
-          find "$ROOT_DIR/src_tmp" -name "MenuService.java" -exec sed -i 's/dialog = menu = orb = esp = null;/dialog = null;\n        menu = null;\n        orb = null;\n        esp = null;/g' {} +
-          find "$ROOT_DIR/src_tmp" -name "CMakeLists.txt" -exec sed -i -E 's/(cmake_minimum_required\s*\(\s*VERSION\s+)[0-9]+\.[0-9]+(\.[0-9]+)?/\13.18.1/g' {} +
 
-          python3 - <<'PYEOF'
-import os
+          find "$ROOT_DIR/src_tmp" -name "MenuService.java" -exec sed -i -E 's/dialog = menu = orb = esp = null;/dialog = null; menu = null; orb = null; esp = null;/g' {} +
 
-root = "/home/runner/work"
-for dirpath, _, filenames in os.walk(root):
-    if "src_tmp" not in dirpath:
-        continue
-    for fn in filenames:
-        if fn.endswith((".cpp", ".c")):
-            fp = os.path.join(dirpath, fn)
-            with open(fp, "r", encoding="utf-8", errors="ignore") as f:
-                txt = f.read()
-            if "android_log_print" in txt and "<android/log.h>" not in txt:
-                with open(fp, "w", encoding="utf-8") as f:
-                    f.write("#include <android/log.h>\n" + txt)
-                print("Patched:", fp)
-PYEOF
+          find "$ROOT_DIR/src_tmp" -name "CMakeLists.txt" -exec sed -i -E 's/(cmake_minimum_required[[:space:]]*\([[:space:]]*VERSION[[:space:]]+)[0-9]+\.[0-9]+(\.[0-9]+)?/\13.18.1/g' {} +
+
+          for f in $(find "$ROOT_DIR/src_tmp" -path "*/cpp/*" \( -name "*.cpp" -o -name "*.c" \)); do
+            if grep -q "android_log_print" "$f" && ! grep -q "<android/log.h>" "$f"; then
+              sed -i '1i #include <android/log.h>' "$f"
+            fi
+          done
 
           GW=$(find "$ROOT_DIR/src_tmp" -name gradlew | head -n 1)
           DIR=$(dirname "$GW")
           cd "$DIR"
-          sed -i 's/\r$//' gradlew && chmod +x gradlew
-          echo "android.useAndroidX=true" >> gradle.properties
-          echo "android.enableJetifier=true" >> gradle.properties
-          echo "org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8" >> gradle.properties
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+
+          printf '%s\n' \
+            'android.useAndroidX=true' \
+            'android.enableJetifier=true' \
+            'org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8' >> gradle.properties
 
           cat <<'EOF' > fix-kotlin.gradle
           allprojects {
@@ -71,18 +64,6 @@ PYEOF
           EOF
 
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
-          if [ -x "$SDKMANAGER" ]; then
-            printf 'y\ny\ny\ny\ny\ny\ny\n' | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            printf 'y\ny\ny\n' | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
-          fi
-
-          AAPT2="$SDK_DIR/build-tools/35.0.0/aapt2"
-          if [ -f "$AAPT2" ] && [ ! -x "$AAPT2" ]; then
-            cp "$AAPT2" "$RUNNER_TEMP/aapt2"
-            chmod +x "$RUNNER_TEMP/aapt2"
-          fi
-
           if [ -d "$SDK_DIR/platforms/android-34" ]; then
             find . -maxdepth 3 \( -name "build.gradle" -o -name "build.gradle.kts" \) -exec sed -i 's/35/34/g' {} +
           fi
