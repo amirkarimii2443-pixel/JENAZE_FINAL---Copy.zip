@@ -22,7 +22,7 @@ jobs:
           rm -rf "$ROOT_DIR/src_tmp" && mkdir -p "$ROOT_DIR/src_tmp"
           unzip -q "JENAZE_FINAL - Copy.zip" -d "$ROOT_DIR/src_tmp"
 
-          find "$ROOT_DIR/src_tmp" -name "EspView.java" -exec sed -i 's/private void draw(/public void draw(/g' {} +
+          find "$ROOT_DIR/src_tmp" -name "EspView.java" -exec sed -i 's/private[[:space:]]*void[[:space:]]*draw[[:space:]]*(/public void draw(/g' {} +
           find "$ROOT_DIR/src_tmp" -name "MenuService.java" -exec sed -i 's/dialog = menu = orb = esp = null;/dialog = null;\n        menu = null;\n        orb = null;\n        esp = null;/g' {} +
           find "$ROOT_DIR/src_tmp" -name "CMakeLists.txt" -exec sed -i -E 's/(cmake_minimum_required\s*\(\s*VERSION\s+)[0-9]+\.[0-9]+(\.[0-9]+)?/\13.18.1/g' {} +
 
@@ -32,6 +32,7 @@ jobs:
           sed -i 's/\r$//' gradlew && chmod +x gradlew
           echo "android.useAndroidX=true" >> gradle.properties
           echo "android.enableJetifier=true" >> gradle.properties
+          echo "org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8" >> gradle.properties
 
           cat <<'EOF' > fix-kotlin.gradle
           allprojects {
