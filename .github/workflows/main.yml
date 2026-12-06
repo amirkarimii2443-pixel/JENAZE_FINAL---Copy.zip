@@ -3,91 +3,57 @@ name: Build APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
-
-permissions:
-  contents: read
+    branches:
+      - main
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-        with:
-          lfs: true
-          fetch-depth: 1
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Unzip and patch sources
+      - name: Build APK
         run: |
-          set -euo pipefail
-          ZIP="JENAZE_FINAL - Copy.zip"
-          [ -f "$ZIP" ] || { echo "::error::zip not found: $ZIP"; exit 1; }
-
+          set -e
           rm -rf ~/.gradle/caches/transforms-3
           ROOT_DIR="$PWD"
-          rm -rf "$ROOT_DIR/src_tmp"
-          mkdir -p "$ROOT_DIR/src_tmp"
-          unzip -q -o "$ZIP" -d "$ROOT_DIR/src_tmp"
+          rm -rf "$ROOT_DIR/src_tmp" && mkdir -p "$ROOT_DIR/src_tmp"
+          unzip -q "JENAZE_FINAL - Copy.zip" -d "$ROOT_DIR/src_tmp"
 
-          find "$ROOT_DIR/src_tmp" -name "EspView.java" -exec sed -i -E 's/private([[:space:]]+)void([[:space:]]+)draw[[:space:]]*\(/public\1void\2draw(/g' {} +
+          find "$ROOT_DIR/src_tmp" -name "EspView.java" -exec sed -i 's/private[[:space:]]*void[[:space:]]*draw[[:space:]]*(/public void draw(/g' {} +
           find "$ROOT_DIR/src_tmp" -name "MenuService.java" -exec sed -i 's/dialog = menu = orb = esp = null;/dialog = null;\n        menu = null;\n        orb = null;\n        esp = null;/g' {} +
-          find "$ROOT_DIR/src_tmp" -name "CMakeLists.txt" -exec sed -i -E 's/VERSION[[:space:]]+[0-9]+(\.[0-9]+)*/VERSION 3.18.1/' {} +
+          find "$ROOT_DIR/src_tmp" -name "CMakeLists.txt" -exec sed -i -E 's/(cmake_minimum_required\s*\(\s*VERSION\s+)[0-9]+\.[0-9]+(\.[0-9]+)?/\13.18.1/g' {} +
 
           python3 - <<'PYEOF'
-          import os
-          root = os.environ["GITHUB_WORKSPACE"]
-          for dirpath, _, filenames in os.walk(root):
-              if "src_tmp" not in dirpath:
-                  continue
-              for fn in filenames:
-                  if fn.endswith((".cpp", ".c")):
-                      fp = os.path.join(dirpath, fn)
-                      with open(fp, "r", encoding="utf-8", errors="ignore") as f:
-                          txt = f.read()
-                      if "android_log_print" in txt and "<android/log.h>" not in txt:
-                          with open(fp, "w", encoding="utf-8") as f:
-                              f.write("#include <android/log.h>\n" + txt)
-                          print("Patched:", fp)
-          PYEOF
+import os
 
-          GW=$(find "$ROOT_DIR/src_tmp" -name gradlew -print -quit)
-          [ -n "$GW" ] || { echo "::error::gradlew not found in archive"; exit 1; }
+root = "/home/runner/work"
+for dirpath, _, filenames in os.walk(root):
+    if "src_tmp" not in dirpath:
+        continue
+    for fn in filenames:
+        if fn.endswith((".cpp", ".c")):
+            fp = os.path.join(dirpath, fn)
+            with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                txt = f.read()
+            if "android_log_print" in txt and "<android/log.h>" not in txt:
+                with open(fp, "w", encoding="utf-8") as f:
+                    f.write("#include <android/log.h>\n" + txt)
+                print("Patched:", fp)
+PYEOF
+
+          GW=$(find "$ROOT_DIR/src_tmp" -name gradlew | head -n 1)
           DIR=$(dirname "$GW")
           cd "$DIR"
+          sed -i 's/\r$//' gradlew && chmod +x gradlew
+          echo "android.useAndroidX=true" >> gradle.properties
+          echo "android.enableJetifier=true" >> gradle.properties
+          echo "org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8" >> gradle.properties
 
-          [ -f gradle/wrapper/gradle-wrapper.jar ] || { echo "::error::gradle-wrapper.jar missing"; exit 1; }
-
-          sed -i 's/\r$//' gradlew
-          chmod +x gradlew
-
-          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
-          [ -x "$SDKMANAGER" ] || { echo "::error::sdkmanager not found at $SDKMANAGER"; exit 1; }
-
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
-
-          AAPT2="$SDK_DIR/build-tools/35.0.0/aapt2"
-          [ -x "$AAPT2" ] || { echo "::error::aapt2 not found at $AAPT2"; exit 1; }
-          chmod +x "$AAPT2"
-
-          touch gradle.properties
-          sed -i '/^android\.useAndroidX=/d;/^android\.enableJetifier=/d;/^org\.gradle\.jvmargs=/d;/^android\.suppressUnsupportedCompileSdk=/d;/^android\.aapt2FromMavenOverride=/d' gradle.properties
-          printf '%s\n' \
-            'android.useAndroidX=true' \
-            'android.enableJetifier=true' \
-            'org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8' \
-            'org.gradle.parallel=true' \
-            'android.suppressUnsupportedCompileSdk=35' \
-            "android.aapt2FromMavenOverride=$AAPT2" >> gradle.properties
-
-          cat > fix-kotlin.gradle <<'EOF'
+          cat <<'EOF' > fix-kotlin.gradle
           allprojects {
               configurations.all {
                   resolutionStrategy {
@@ -104,30 +70,32 @@ jobs:
           }
           EOF
 
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            printf 'y\ny\ny\ny\ny\ny\ny\n' | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            printf 'y\ny\ny\n' | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
+          fi
+
+          AAPT2="$SDK_DIR/build-tools/35.0.0/aapt2"
+          if [ -f "$AAPT2" ] && [ ! -x "$AAPT2" ]; then
+            cp "$AAPT2" "$RUNNER_TEMP/aapt2"
+            chmod +x "$RUNNER_TEMP/aapt2"
+          fi
+
+          if [ -d "$SDK_DIR/platforms/android-34" ]; then
+            find . -maxdepth 3 \( -name "build.gradle" -o -name "build.gradle.kts" \) -exec sed -i 's/35/34/g' {} +
+          fi
+
           set +e
-          sh gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon --continue 2>&1 | tee build.log
-          BUILD_CODE=${PIPESTATUS[0]}
+          ./gradlew clean assembleDebug --init-script fix-kotlin.gradle --no-daemon > build.log 2>&1
+          RC=$?
           set -e
-
-          echo "########## EXTRACTED ERRORS ##########"
-          sed -n '/^FAILURE:/,/Get more help at/p' build.log | head -n 80 || true
-          echo "########## GREP ##########"
-          grep -nE "^e: |error:|Caused by:|Execution failed for task|Could not (find|resolve)|not found in SDK" build.log | head -n 60 || true
-          echo "########## END ##########"
-
-          exit "$BUILD_CODE"
-
-      - name: Upload build reports on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-reports
-          path: |
-            src_tmp/**/build/reports/**
-            src_tmp/**/build/outputs/logs/**
-            src_tmp/**/build.log
-          retention-days: 7
-          if-no-files-found: ignore
+          if [ $RC -ne 0 ]; then
+            echo "=== KEY ERRORS ==="
+            grep -E "ERROR:|error:|FAILURE:|What went wrong:|Execution failed for task" build.log | head -n 40
+            exit $RC
+          fi
 
       - name: Upload APK
         if: success()
@@ -135,17 +103,3 @@ jobs:
         with:
           name: jenaze-apk
           path: src_tmp/**/build/outputs/apk/**/*.apk
-          retention-days: 14
-
-# ─────────────────────────────────────────────
-# پلن ب — فقط اگر با همین فایل هم خطای
-# "entry offsets overlap" یا "failed to load include path" گرفتی،
-# این بلوک را قبل از خط «set +e» اضافه کن:
-#
-#          find . -maxdepth 3 \( -name build.gradle -o -name build.gradle.kts \) -exec sed -i -E \
-#            -e 's/(com\.android\.tools\.build:gradle:)[0-9]+\.[0-9]+(\.[0-9]+)?/\17.4.2/' \
-#            -e 's/(compileSdk(Version)?[[:space:]]*=?[[:space:]]*)[0-9]+/\133/' \
-#            -e 's/(targetSdk(Version)?[[:space:]]*=?[[:space:]]*)[0-9]+/\133/' {} +
-#
-# و در gradle.properties مقدار suppress را از 35 به 33 عوض کن.
-# ─────────────────────────────────────────────
